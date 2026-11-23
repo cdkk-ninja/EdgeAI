@@ -2,6 +2,7 @@
 # Add type checking to *ai* methods
 # Use "full_screen": True
 # Convert _last_event_sent to use a timer
+# Create a Sprite_TextGrid
 
 import pygame
 from sys import path
@@ -12,7 +13,6 @@ import cckk.game.cckkUtils as cckkUtils
 import cckk.game.cckkSprite as cckkSprite
 import cckk.game.cckkSpriteManager as cckkSpriteManager
 import cckk.game.cckkSpriteExtra as cckkSpriteExtra
-import cckk.game.cckkColours as cckkColours
 import cckk.game.cckkGameAI as cckkGameAI
 import cckk.cckkEdgeAI as cckkEdgeAI
 
@@ -27,21 +27,20 @@ class Manager_Canvas(cckkSpriteManager.SpriteManager):
         )
         self.add(self._canvas)
 
-        self._finger_brush = Sprite_FingerBrush()
+        self._finger_brush = Sprite_FingerPaintBrush()
         self.add(self._finger_brush)
 
-        wf_style={
-            "width": self.get_config("width"),
-            "height": self.get_config("height"),
-        }
-
         self._left_hand = Sprite_HandWireframe(
-            side="Left",
-            wf_style=cckkUtils.merge_dicts(wf_style, {"outlinecolour": "blue"}),
+            name="LeftHand",
+            wf_style=cckkUtils.merge_dicts(
+                self.size_as_dict(), {"outlinecolour": "blue"}
+            ),
         )
         self._right_hand = Sprite_HandWireframe(
-            side="Left",
-            wf_style=cckkUtils.merge_dicts(wf_style, {"outlinecolour": "red"}),
+            name="RightHand",
+            wf_style=cckkUtils.merge_dicts(
+                self.size_as_dict(), {"outlinecolour": "red"}
+            ),
         )
         self.add(self._left_hand, self._right_hand)
 
@@ -52,50 +51,31 @@ class Manager_Canvas(cckkSpriteManager.SpriteManager):
             side = getattr(e, "side", "")
             pos = getattr(e, "pos", None)
             if pos is not None and getattr(e, "pos_01_scale", False):
-                pos = cckkEdgeAI.cckkPosition.scale_xy(
-                    pos_xy=pos,
-                    scale_to=(self.width, self.height),
-                    mirror=True,
-                    pos_min=(0.0, 0.0),
-                    pos_max=(1.0, 1.0),
-                )
+                pos = self.scale_xy_to_boundary(pos_xy=pos)
 
-            wf0 = getattr(e, "wireframe", None)
-            wf: list[list[tuple[int, int]]] = [[]]
-            if wf0 is not None and getattr(e, "pos_01_scale", False):
-                wf = [
-                    [
-                        cckkEdgeAI.cckkPosition.scale_xy(
-                            pos_xy=pt,
-                            scale_to=(self.width, self.height),
-                            mirror=True,
-                            pos_min=(0.0, 0.0),
-                            pos_max=(1.0, 1.0),
-                        )
-                        for pt in sublist
-                    ]
-                    for sublist in wf0
-                ]
+            wf = getattr(e, "wireframe", [[]])
+            if getattr(e, "pos_01_scale", False):
+                wf = self.scale_wireframe_to_boundary(wf)
 
             if type(pos) is tuple and len(pos) == 2:
-                if e.action == "MouseLeftClick" and self.use_mouse:
-                    dealt_with = self._canvas.start_painting(pos)
+                match e.action:
+                    case "MouseLeftClick":
+                        dealt_with = self._canvas.start_painting(pos)
+                    case "MouseUnclick":
+                        dealt_with = self._canvas.end_painting()
+                    case "MiddleThumbFingerClick":
+                        dealt_with = self._canvas.toggle_painting(pos)
+                        self._finger_brush.swap_colours()
+                    case "MouseMotion":
+                        dealt_with = self._canvas.paint(pos)
+                    case e.action:
+                        if self._finger_brush.rect is not None:
+                            dealt_with = self._canvas.paint(pos)
+                            self._finger_brush.rect.move_to(pos[0], pos[1])
+                    case _:
+                        pass
 
-                if e.action == "MouseUnclick" and self.use_mouse:
-                    dealt_with = self._canvas.end_painting()
-
-                if e.action == "MiddleThumbFingerClick":
-                    dealt_with = self._canvas.toggle_painting(pos)
-                    self._finger_brush.swap_colours()
-
-                if e.action == "MouseMotion" and self.use_mouse:
-                    dealt_with = self._canvas.paint(pos)
-
-                if e.action == "IndexFingerTipMotion":
-                    dealt_with = self._canvas.paint(pos)
-                    self._finger_brush.rect.move_to(pos[0], pos[1])
-
-            if e.action == "UpdatePaint":
+            if e.action == "UpdatePaint" or e.action == "SelectColour":
                 colour = getattr(e, "colour", None)
                 if colour is not None:
                     self._canvas.paint_colour = colour
@@ -106,7 +86,9 @@ class Manager_Canvas(cckkSpriteManager.SpriteManager):
                     case "Left":
                         self._left_hand.setup_wireframe(wireframe=wf, make_visible=True)
                     case "Right":
-                        self._right_hand.setup_wireframe(wireframe=wf, make_visible=True)
+                        self._right_hand.setup_wireframe(
+                            wireframe=wf, make_visible=True
+                        )
                     case _:
                         pass
 
@@ -129,7 +111,7 @@ class Manager_PaintControls(cckkSpriteManager.SpriteManager):
     def __init__(
         self, palette_rect: cckkUtils.cckkRect, brushes_rect: cckkUtils.cckkRect
     ):
-        super().__init__("Palette Manager")
+        super().__init__("Paint Controls Manager")
         palette_colours: list[list[str]] = [
             ["red", "blue"],
             ["green", "yellow"],
@@ -138,12 +120,7 @@ class Manager_PaintControls(cckkSpriteManager.SpriteManager):
             ["black", "snow"],
         ]
 
-        self._palette = cckkSpriteExtra.Sprite_ColouredGrid("Palette", palette_colours)
-        self._palette.setup_grid_fit(
-            cols_rows=(2, 5),
-            rect=palette_rect,
-            event_on_click=cckkUtils.EventManager.gc_event("Palette"),
-        )
+        self._palette = cckkSpriteExtra.Sprite_ColouredGrid(rect=palette_rect, colours=palette_colours)
         self.add(self._palette)
 
         shape_style = {
@@ -168,17 +145,6 @@ class Manager_PaintControls(cckkSpriteManager.SpriteManager):
         )
         self.add(self._brushes)
 
-    def event(self, e):
-        dealt_with = super().event(e)
-        if e.type == cckkUtils.EVENT_GAME_CONTROL and e.action == "Palette":
-            cckkUtils.EventManager.post(
-                cckkUtils.EventManager.gc_event(
-                    "UpdatePaint", colour=getattr(e, "rgb", None), width=None
-                )
-            )
-            dealt_with = True
-        return dealt_with
-
 
 # --------------------------------------------------
 
@@ -194,17 +160,17 @@ class Sprite_SelectBrush(cckkSprite.SpriteGridSet):
         super().__init__(name="Brushes", rect=rect, xcols=xcols, yrows=yrows, margin=2)
         for i in range(xcols):
             for j in range(yrows):
-                # Create a brush. Its size will be corrected by add_shape_xy()
+                # Create a brush. Its size will be corrected by add_sprite_xy()
                 brush = cckkSprite.Sprite_Shape(
                     name=f"Shape[x={i}, y={j}]", rect=rect, style=shape_styles[j][i]
                 )
-                self.add_shape_xy(brush, i, j)
+                self.add_sprite_xy(brush, i, j)
 
 
 # --------------------------------------------------
 
 
-class Sprite_FingerBrush(cckkSprite.Sprite_Shape):
+class Sprite_FingerPaintBrush(cckkSprite.Sprite_Shape):
     def __init__(self, name="FingerBrush"):
         fb_style = {
             "shape": "ellipse",
@@ -222,21 +188,21 @@ class Sprite_FingerBrush(cckkSprite.Sprite_Shape):
 
 
 class Sprite_HandWireframe(cckkSprite.Sprite_Shape):
-    def __init__(self, side: str, name="HandWireframe", wf_style={}):
+    def __init__(self, name="HandWireframe", wf_style={}):
         default_style = {
             "shape": "Wireframe",
             "outlinecolour": "red",
             "outlinewidth": 3,
         }
         wf_style = cckkUtils.merge_dicts(default_style, wf_style)
-        super().__init__(name=side + name, rect=None, style=wf_style)
+        super().__init__(name=name, rect=None, style=wf_style)
         self.invisible = True
 
 
 # --------------------------------------------------
 
 
-class MyAITask(cckkGameAI.cckkCameraAITask):
+class HandRecognitionAITask(cckkGameAI.cckkCameraAITask):
     def __init__(self):
         super().__init__()
         self.task = cckkEdgeAI.cckkMPGestureRecognizer(
@@ -261,14 +227,18 @@ class MyAITask(cckkGameAI.cckkCameraAITask):
                     side = self.task.result.side(obj)
                     absent_hand[side] = False
                 else:
-                    cckkUtils.logger.error("Unable to determine side for cckkMPGestureRecognizer")
+                    cckkUtils.logger.error(
+                        "Unable to determine side for cckkMPGestureRecognizer"
+                    )
                     break
 
                 if side == "Right":
                     pos_index_tip = self.task.result.landmark(obj, 8)
                     if pos_index_tip is not None and side == "Right":
                         ev = cckkUtils.EventManager.gc_event(
-                            "IndexFingerTipMotion", pos=(pos_index_tip.x, pos_index_tip.y), pos_01_scale=True
+                            "IndexFingerTipMotion",
+                            pos=(pos_index_tip.x, pos_index_tip.y),
+                            pos_01_scale=True,
                         )
                         cckkUtils.EventManager.post(ev)
 
@@ -279,7 +249,9 @@ class MyAITask(cckkGameAI.cckkCameraAITask):
                         and self._last_event_sent != "MiddleThumbFingerClick"
                     ):
                         ev = cckkUtils.EventManager.gc_event(
-                            "MiddleThumbFingerClick", pos=(pos_index_tip.x, pos_index_tip.y), pos_01_scale=True
+                            "MiddleThumbFingerClick",
+                            pos=(pos_index_tip.x, pos_index_tip.y),
+                            pos_01_scale=True,
                         )
                         cckkUtils.EventManager.post(ev)
                         self._last_event_sent = "MiddleThumbFingerClick"
@@ -306,7 +278,7 @@ class MyAITask(cckkGameAI.cckkCameraAITask):
                 ev = cckkUtils.EventManager.gc_event(
                     "HandMotion",
                     wireframe=wireframe_tuples,
-                    side = side,
+                    side=side,
                     pos_01_scale=True,
                 )
                 cckkUtils.EventManager.post(ev)
@@ -322,9 +294,9 @@ class MyAITask(cckkGameAI.cckkCameraAITask):
 # --------------------------------------------------
 
 
-class MyGame(cckkPyGameApp.PyGameApp):
+class FingerPainting(cckkPyGameApp.PyGameApp):
     def init(self) -> bool:
-        self.add_ai_task(MyAITask())
+        self.add_ai_task(HandRecognitionAITask())
 
         super().init()
         margin = 10
@@ -382,4 +354,4 @@ app_config = {
 }
 
 
-MyGame(app_config).execute()
+FingerPainting(app_config).execute()

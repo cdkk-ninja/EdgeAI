@@ -6,6 +6,7 @@ import cckk.game.cckkPyGameApp as cckkPyGameApp
 import cckk.game.cckkUtils as cckkUtils
 import cckk.game.cckkSprite as cckkSprite
 import cckk.game.cckkSpriteManager as cckkSpriteManager
+import cckk.game.cckkSpriteExtra as cckkSpriteExtra
 import cckk.game.cckkGameAI as cckkGameAI
 import cckk.cckkEdgeAI as cckkEdgeAI
 
@@ -28,10 +29,9 @@ class Manager_Hands(cckkSpriteManager.SpriteManager):
                 self.size_as_dict(), {"outlinecolour": "red"}
             ),
         )
-        left_lm = Sprite_HandLandmarks(rect=cckkUtils.cckkRect(220, 200, 400, 600), xcols=2, yrows=12)
-        right_lm = Sprite_HandLandmarks(rect=cckkUtils.cckkRect(1300, 200, 400, 600), xcols=2, yrows=12)
-        self.add(left_lm, right_lm, self._left_hand, self._right_hand)
-
+        self._left_lm = Sprite_HandLandmarks(rect=cckkUtils.cckkRect(220, 200, 400, 600), xcols=2, yrows=12)
+        self._right_lm = Sprite_HandLandmarks(rect=cckkUtils.cckkRect(1300, 200, 400, 600), xcols=2, yrows=12)
+        self.add(self._left_lm, self._right_lm, self._left_hand, self._right_hand)
 
     def event(self, e):
         dealt_with = super().event(e)
@@ -43,17 +43,22 @@ class Manager_Hands(cckkSpriteManager.SpriteManager):
                 pos = self.scale_xy_to_boundary(pos_xy=pos)
 
             wf = getattr(e, "wireframe", [[]])
+            all_lm = getattr(e, "all_lm_xy", [])
             if getattr(e, "pos_01_scale", False):
                 wf = self.scale_wireframe_to_boundary(wf)
+                all_lm = self.scale_xy_list_to_boundary(all_lm)
 
             if e.action == "HandMotion":
+                text_list = [f"{lm_x}, {lm_y}" for lm_x, lm_y in all_lm]
                 match side:
                     case "Left":
                         self._left_hand.setup_wireframe(wireframe=wf, make_visible=True)
+                        self._left_lm.set_text_list(text_list=text_list, by_column=True)
                     case "Right":
                         self._right_hand.setup_wireframe(
                             wireframe=wf, make_visible=True
                         )
+                        self._right_lm.set_text_list(text_list=text_list, by_column=True)
 
             if e.action == "HandAbsent":
                 match side:
@@ -83,21 +88,21 @@ class Sprite_HandWireframe(cckkSprite.Sprite_Shape):
 
 
 # --------------------------------------------------
-class Sprite_HandLandmarks(cckkSprite.SpriteGridSet):
+class Sprite_HandLandmarks(cckkSpriteExtra.Sprite_TextBoxGrid):
     def __init__(
         self,
         rect: cckkUtils.cckkRect,
         xcols: int,
         yrows: int,
-        shape_styles: list[list[dict]] = [[]],
     ):
+        name_texts: list[list[str]] = [[""] * xcols for _ in range(yrows)]
         super().__init__(
-            name="Landmarks", rect=rect, xcols=xcols, yrows=yrows, margin=2
+            name="Landmarks",
+            name_texts=name_texts,
+            rect=rect,
+            style={},
+            margin=0,
         )
-        for i in range(xcols):
-            for j in range(yrows):
-                tb = cckkSprite.Sprite_TextBox(name_text=f"x={i+1}, y={j+1}")
-                self.add_sprite_xy(tb, i, j)
 
 
 # --------------------------------------------------
@@ -179,6 +184,7 @@ class MyAITask(cckkGameAI.cckkCameraAITask):
                 ev = cckkUtils.EventManager.gc_event(
                     "HandMotion",
                     wireframe=wireframe_tuples,
+                    all_lm_xy=self.task.result.pos_xy_all(obj_idx=obj),
                     side=side,
                     pos_01_scale=True,
                 )

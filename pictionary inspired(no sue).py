@@ -1,3 +1,4 @@
+
 import cv2
 from sys import path
 import pygame
@@ -17,6 +18,7 @@ window = pygame.display.set_mode(
 pygame.display.set_caption('Skribell')
 
 path.append("..")
+
 from cckk import cckkCameraX, cckkEdgeAI
 
 task = cckkEdgeAI.cckkMPHandLandmarker(
@@ -42,53 +44,94 @@ SMOOTH_FACTOR = 0.4
 current_color = (255, 50, 50)
 current_thickness = 6
 
+eraser_active = False
+ERASER_SIZE = 50
+
 was_pinching = False
 is_stroke_active = False
 
+# -------------------------------
+# TOOLBAR SETTINGS
+# -------------------------------
+
+UI_WIDTH = int(cam.width * 0.16)
+toolbar_x = cam.width - UI_WIDTH
+
+# Make toolbar fit different resolutions
+SCALE = min(1.0, cam.height / 700)
+
+TOOLBAR_CONTENT_HEIGHT = max(
+    cam.height + 300,
+    int(760 * SCALE)
+)
+
+scroll_offset = 0
+prev_toolbar_scroll_y = None
+
+# Increased scrolling sensitivity
+SCROLL_SENSITIVITY = 0.8
+
+# -------------------------------
+# BUTTONS
+# -------------------------------
+
+def make_rect(y, height=50):
+    return (
+        toolbar_x + 12,
+        int(y * SCALE),
+        UI_WIDTH - 30,
+        max(30, int(height * SCALE))
+    )
 
 
-UI_WIDTH = int(cam.width * 0.13)
-
-# Colour buttons
 color_buttons = [
     {"name": "Blue", "color": (255, 50, 50),
-     "rect": (cam.width - 75, 65, 55, 55)},
+     "rect": make_rect(65)},
 
     {"name": "Red", "color": (50, 50, 255),
-     "rect": (cam.width - 75, 135, 55, 55)},
+     "rect": make_rect(125)},
 
     {"name": "Green", "color": (40, 200, 40),
-     "rect": (cam.width - 75, 205, 55, 55)},
+     "rect": make_rect(185)},
 
     {"name": "Yellow", "color": (0, 215, 255),
-     "rect": (cam.width - 75, 275, 55, 55)},
+     "rect": make_rect(245)},
 
     {"name": "Black", "color": (20, 20, 20),
-     "rect": (cam.width - 75, 345, 55, 55)},
+     "rect": make_rect(305)},
 ]
 
-# Brush size buttons
 size_buttons = [
     {"label": "S", "size": 4,
-     "rect": (cam.width - 80, 455, 50, 50)},
+     "rect": make_rect(405, 45)},
 
     {"label": "M", "size": 10,
-     "rect": (cam.width - 80, 515, 50, 50)},
+     "rect": make_rect(460, 45)},
 
     {"label": "L", "size": 18,
-     "rect": (cam.width - 80, 575, 50, 50)},
+     "rect": make_rect(515, 45)},
 ]
 
-# Undo button
+# ERASER BUTTON
+eraser_button = {
+    "label": "ERASER",
+    "rect": make_rect(580, 55)
+}
+
+# UNDO BUTTON
 undo_button = {
     "label": "UNDO",
-    "rect": (cam.width - 100, 660, 80, 45)
+    "rect": make_rect(650, 50)
 }
 
 
 def point_in_rect(px, py, rect):
     rx, ry, rw, rh = rect
     return rx <= px <= rx + rw and ry <= py <= ry + rh
+
+
+def toolbar_y(y):
+    return y - scroll_offset
 
 
 def save_history():
@@ -102,6 +145,7 @@ clock = pygame.time.Clock()
 run = True
 
 try:
+
     while run:
 
         clock.tick(60)
@@ -117,6 +161,7 @@ try:
                     run = False
 
                 elif event.key == pygame.K_SPACE:
+
                     save_history()
 
                     drawing_canvas = np.zeros(
@@ -133,21 +178,26 @@ try:
         cam.mirror()
 
         small_frame = cv2.resize(
-            cam.frame_rgb, (320, 240)
+            cam.frame_rgb,
+            (320, 240)
         )
 
         current_mode = "No Hand Detected"
 
+        # -------------------------------
+        # HAND TRACKING
+        # -------------------------------
+
         if task.run(small_frame):
 
             task.result.scale_to = [cam.width, cam.height]
+
             cam.frame_bgr[:] = 255
 
             if task.result.num_objects() > 0:
 
                 thumb_x, thumb_y = task.result.pos_xy(0, 4)
                 index_x, index_y = task.result.pos_xy(0, 8)
-
                 wrist_x, wrist_y = task.result.pos_xy(0, 0)
                 mcp_x, mcp_y = task.result.pos_xy(0, 9)
 
@@ -161,123 +211,172 @@ try:
                     index_y - thumb_y
                 )
 
-                is_pinching = pinch_dist < (palm_size * 0.35)
-                just_pinched = is_pinching and not was_pinching
+                is_pinching = (
+                    pinch_dist < palm_size * 0.35
+                )
 
-                index_ext = math.hypot(
-                    index_x - mcp_x,
-                    index_y - mcp_y
-                ) > palm_size * 0.9
+                just_pinched = (
+                    is_pinching and not was_pinching
+                )
 
-                middle_x, middle_y = task.result.pos_xy(0, 12)
-                ring_x, ring_y = task.result.pos_xy(0, 16)
-                pinky_x, pinky_y = task.result.pos_xy(0, 20)
-
-                middle_ext = math.hypot(
-                    middle_x - mcp_x,
-                    middle_y - mcp_y
-                ) > palm_size * 0.9
-
-                ring_ext = math.hypot(
-                    ring_x - mcp_x,
-                    ring_y - mcp_y
-                ) > palm_size * 0.9
-
-                pinky_ext = math.hypot(
-                    pinky_x - mcp_x,
-                    pinky_y - mcp_y
-                ) > palm_size * 0.9
-
+                # Cursor position
                 if is_pinching:
                     raw_x = int((thumb_x + index_x) / 2)
                     raw_y = int((thumb_y + index_y) / 2)
                 else:
                     raw_x, raw_y = index_x, index_y
 
+                # Smooth cursor
                 if smooth_x is None or smooth_y is None:
+
                     smooth_x, smooth_y = raw_x, raw_y
+
                 else:
+
                     smooth_x = int(
-                        smooth_x + SMOOTH_FACTOR * (raw_x - smooth_x)
+                        smooth_x + SMOOTH_FACTOR *
+                        (raw_x - smooth_x)
                     )
 
                     smooth_y = int(
-                        smooth_y + SMOOTH_FACTOR * (raw_y - smooth_y)
+                        smooth_y + SMOOTH_FACTOR *
+                        (raw_y - smooth_y)
                     )
 
-                
+                # -------------------------------
+                # TOOLBAR INTERACTION
+                # -------------------------------
 
-                if smooth_x > cam.width - UI_WIDTH:
+                if smooth_x >= toolbar_x:
 
-                    current_mode = "Toolbar (Pinch to Select)"
+                    current_mode = "Toolbar"
 
                     prev_x, prev_y = None, None
                     is_stroke_active = False
 
-                    if just_pinched:
+                    if is_pinching:
 
-                        for btn in color_buttons:
+                        prev_toolbar_scroll_y = None
+
+                        current_mode = "Toolbar (Selecting)"
+
+                        content_y = smooth_y + scroll_offset
+
+                        if just_pinched:
+
+                            # Select colour
+                            for btn in color_buttons:
+
+                                if point_in_rect(
+                                    smooth_x,
+                                    content_y,
+                                    btn["rect"]
+                                ):
+
+                                    current_color = btn["color"]
+                                    eraser_active = False
+
+                            # Select brush size
+                            for btn in size_buttons:
+
+                                if point_in_rect(
+                                    smooth_x,
+                                    content_y,
+                                    btn["rect"]
+                                ):
+
+                                    current_thickness = btn["size"]
+
+                            # Select eraser
                             if point_in_rect(
-                                smooth_x, smooth_y, btn["rect"]
+                                smooth_x,
+                                content_y,
+                                eraser_button["rect"]
                             ):
-                                current_color = btn["color"]
 
-                        for btn in size_buttons:
+                                eraser_active = True
+
+                            # Select undo
                             if point_in_rect(
-                                smooth_x, smooth_y, btn["rect"]
+                                smooth_x,
+                                content_y,
+                                undo_button["rect"]
                             ):
-                                current_thickness = btn["size"]
 
-                        if point_in_rect(
-                            smooth_x, smooth_y, undo_button["rect"]
-                        ):
-                            if len(canvas_history) > 0:
-                                drawing_canvas = canvas_history.pop()
+                                if len(canvas_history) > 0:
+                                    drawing_canvas = canvas_history.pop()
 
-               
+                    else:
+
+                        current_mode = "Toolbar (Scrolling)"
+
+                        if prev_toolbar_scroll_y is not None:
+
+                            movement = (
+                                smooth_y - prev_toolbar_scroll_y
+                            )
+
+                            if abs(movement) >= 2:
+
+                                scroll_offset += int(
+                                    movement * SCROLL_SENSITIVITY
+                                )
+
+                                max_scroll = max(
+                                    0,
+                                    TOOLBAR_CONTENT_HEIGHT - cam.height
+                                )
+
+                                scroll_offset = max(
+                                    0,
+                                    min(scroll_offset, max_scroll)
+                                )
+
+                        prev_toolbar_scroll_y = smooth_y
+
+                # -------------------------------
+                # DRAWING AREA
+                # -------------------------------
 
                 else:
 
-                    if (
-                        not is_pinching
-                        and index_ext
-                        and middle_ext
-                        and ring_ext
-                        and pinky_ext
-                    ):
+                    prev_toolbar_scroll_y = None
 
-                        current_mode = "Eraser (Palm)"
+                    if is_pinching:
 
-                        if not is_stroke_active:
-                            save_history()
-                            is_stroke_active = True
+                        if eraser_active:
 
-                        cv2.circle(
-                            drawing_canvas,
-                            (smooth_x, smooth_y),
-                            50,
-                            (0, 0, 0),
-                            -1
-                        )
+                            current_mode = "Erasing (Pinch)"
 
-                        prev_x, prev_y = None, None
+                            if not is_stroke_active:
+                                save_history()
+                                is_stroke_active = True
 
-                    elif is_pinching:
-
-                        current_mode = "Drawing (Pinch)"
-
-                        if not is_stroke_active:
-                            save_history()
-                            is_stroke_active = True
-
-                        if prev_x is not None and prev_y is not None:
-                            cv2.line(
+                            cv2.circle(
                                 drawing_canvas,
-                                (prev_x, prev_y),
                                 (smooth_x, smooth_y),
-                                current_color,
-                                current_thickness
+                                ERASER_SIZE,
+                                (0, 0, 0),
+                                -1
                             )
+
+                        else:
+
+                            current_mode = "Drawing (Pinch)"
+
+                            if not is_stroke_active:
+                                save_history()
+                                is_stroke_active = True
+
+                            if prev_x is not None and prev_y is not None:
+
+                                cv2.line(
+                                    drawing_canvas,
+                                    (prev_x, prev_y),
+                                    (smooth_x, smooth_y),
+                                    current_color,
+                                    current_thickness
+                                )
 
                         prev_x, prev_y = smooth_x, smooth_y
 
@@ -297,19 +396,7 @@ try:
 
                 was_pinching = False
                 is_stroke_active = False
-
-            # Draw hand wireframe
-            for h in range(task.result.num_objects()):
-
-                wf = task.result.wireframe(h)
-
-                cv2.polylines(
-                    cam.frame_bgr,
-                    wf,
-                    isClosed=False,
-                    color=(0, 0, 0),
-                    thickness=3
-                )
+                prev_toolbar_scroll_y = None
 
         else:
 
@@ -320,21 +407,46 @@ try:
 
             was_pinching = False
             is_stroke_active = False
+            prev_toolbar_scroll_y = None
 
+        # -------------------------------
+        # DISPLAY DRAWING CANVAS
+        # -------------------------------
 
-        stroke_indices = np.any(drawing_canvas > 0, axis=-1)
+        stroke_indices = np.any(
+            drawing_canvas > 0,
+            axis=-1
+        )
 
-        cam.frame_bgr[stroke_indices] = drawing_canvas[stroke_indices]
+        cam.frame_bgr[stroke_indices] = (
+            drawing_canvas[stroke_indices]
+        )
 
-   
+        # -------------------------------
+        # RESTORE HAND SKELETON
+        # -------------------------------
 
-        toolbar_x = cam.width - UI_WIDTH
+        for h in range(task.result.num_objects()):
+
+            wf = task.result.wireframe(h)
+
+            cv2.polylines(
+                cam.frame_bgr,
+                wf,
+                isClosed=False,
+                color=(0, 0, 0),
+                thickness=3
+            )
+
+        # -------------------------------
+        # TOOLBAR BACKGROUND
+        # -------------------------------
 
         cv2.rectangle(
             cam.frame_bgr,
             (toolbar_x, 0),
             (cam.width, cam.height),
-            (230, 235, 240),
+            (176, 224, 230),
             -1
         )
 
@@ -346,32 +458,36 @@ try:
             2
         )
 
+        # -------------------------------
+        # COLOURS LABEL
+        # -------------------------------
 
-        cv2.putText(
-            cam.frame_bgr,
-            "COLOURS",
-            (toolbar_x + 8, 35),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.48,
-            (30, 30, 30),
-            2
-        )
+        label_y = toolbar_y(int(40 * SCALE))
 
-        cv2.putText(
-            cam.frame_bgr,
-            "BRUSH SIZE",
-            (toolbar_x + 5, 435),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.42,
-            (30, 30, 30),
-            2
-        )
+        if 0 < label_y < cam.height:
 
-     
+            cv2.putText(
+                cam.frame_bgr,
+                "COLOURS",
+                (toolbar_x + 12, label_y),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.55 * SCALE + 0.15,
+                (30, 30, 30),
+                2,
+                cv2.LINE_AA
+            )
+
+        # -------------------------------
+        # COLOUR BUTTONS
+        # -------------------------------
 
         for btn in color_buttons:
 
             x, y, w, h = btn["rect"]
+            y = toolbar_y(y)
+
+            if y + h < 0 or y > cam.height:
+                continue
 
             cv2.rectangle(
                 cam.frame_bgr,
@@ -381,7 +497,7 @@ try:
                 -1
             )
 
-            if current_color == btn["color"]:
+            if current_color == btn["color"] and not eraser_active:
 
                 cv2.rectangle(
                     cam.frame_bgr,
@@ -391,10 +507,36 @@ try:
                     3
                 )
 
-     
+        # -------------------------------
+        # BRUSH SIZE LABEL
+        # -------------------------------
+
+        label_y = toolbar_y(int(385 * SCALE))
+
+        if 0 < label_y < cam.height:
+
+            cv2.putText(
+                cam.frame_bgr,
+                "BRUSH SIZE",
+                (toolbar_x + 10, label_y),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.45 * SCALE + 0.1,
+                (30, 30, 30),
+                2,
+                cv2.LINE_AA
+            )
+
+        # -------------------------------
+        # BRUSH SIZE BUTTONS
+        # -------------------------------
+
         for btn in size_buttons:
 
             x, y, w, h = btn["rect"]
+            y = toolbar_y(y)
+
+            if y + h < 0 or y > cam.height:
+                continue
 
             bg_col = (
                 (190, 220, 255)
@@ -421,82 +563,170 @@ try:
             cv2.circle(
                 cam.frame_bgr,
                 (x + w // 2, y + h // 2),
-                btn["size"] // 2 + 2,
+                max(3, int((btn["size"] // 2 + 2) * SCALE)),
                 (40, 40, 40),
                 -1
             )
 
-            cv2.putText(
-                cam.frame_bgr,
-                btn["label"],
-                (x + w + 2, y + h // 2 + 5),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.4,
-                (30, 30, 30),
-                1
+        # -------------------------------
+        # ERASER BUTTON
+        # -------------------------------
+
+        ex, ey, ew, eh = eraser_button["rect"]
+        ey = toolbar_y(ey)
+
+        if not (ey + eh < 0 or ey > cam.height):
+
+            eraser_bg = (
+                (160, 190, 255)
+                if eraser_active
+                else (255, 255, 255)
             )
 
-        ux, uy, uw, uh = undo_button["rect"]
+            cv2.rectangle(
+                cam.frame_bgr,
+                (ex, ey),
+                (ex + ew, ey + eh),
+                eraser_bg,
+                -1
+            )
 
-        undo_bg = (
-            (255, 255, 255)
-            if len(canvas_history) > 0
-            else (210, 210, 210)
-        )
+            cv2.rectangle(
+                cam.frame_bgr,
+                (ex, ey),
+                (ex + ew, ey + eh),
+                (40, 40, 40),
+                3 if eraser_active else 2
+            )
+
+            cv2.putText(
+                cam.frame_bgr,
+                "ERASER",
+                (ex + 8, ey + eh // 2 + 7),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.55 * SCALE + 0.1,
+                (0, 0, 0),
+                2,
+                cv2.LINE_AA
+            )
+
+        # -------------------------------
+        # UNDO BUTTON
+        # -------------------------------
+
+        ux, uy, uw, uh = undo_button["rect"]
+        uy = toolbar_y(uy)
+
+        if not (uy + uh < 0 or uy > cam.height):
+
+            undo_bg = (
+                (255, 255, 255)
+                if len(canvas_history) > 0
+                else (210, 210, 210)
+            )
+
+            cv2.rectangle(
+                cam.frame_bgr,
+                (ux, uy),
+                (ux + uw, uy + uh),
+                undo_bg,
+                -1
+            )
+
+            cv2.rectangle(
+                cam.frame_bgr,
+                (ux, uy),
+                (ux + uw, uy + uh),
+                (80, 80, 80),
+                2
+            )
+
+            cv2.putText(
+                cam.frame_bgr,
+                "UNDO",
+                (ux + 10, uy + uh // 2 + 8),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.5,
+                (30, 30, 30),
+                2,
+                cv2.LINE_AA
+            )
+
+        # -------------------------------
+        # SCROLL INDICATOR
+        # -------------------------------
+
+        track_x = cam.width - 7
+        track_top = 10
+        track_bottom = cam.height - 10
+        track_height = track_bottom - track_top
 
         cv2.rectangle(
             cam.frame_bgr,
-            (ux, uy),
-            (ux + uw, uy + uh),
-            undo_bg,
+            (track_x, track_top),
+            (cam.width - 3, track_bottom),
+            (150, 180, 185),
             -1
         )
 
-        cv2.rectangle(
-            cam.frame_bgr,
-            (ux, uy),
-            (ux + uw, uy + uh),
-            (80, 80, 80),
-            2
+        max_scroll = max(
+            1,
+            TOOLBAR_CONTENT_HEIGHT - cam.height
         )
 
-        cv2.putText(
-            cam.frame_bgr,
-            "UNDO",
-            (ux + 12, uy + uh // 2 + 8),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.5,
-            (30, 30, 30),
-            2,
-            cv2.LINE_AA
+        thumb_height = max(
+            35,
+            int(
+                track_height * cam.height /
+                TOOLBAR_CONTENT_HEIGHT
+            )
         )
+
+        thumb_y = track_top + int(
+            (track_height - thumb_height) *
+            scroll_offset / max_scroll
+        )
+
+        cv2.rectangle(
+            cam.frame_bgr,
+            (track_x, thumb_y),
+            (cam.width - 3, thumb_y + thumb_height),
+            (70, 100, 110),
+            -1
+        )
+
+        # -------------------------------
+        # CURSOR
+        # -------------------------------
 
         if smooth_x is not None and smooth_y is not None:
 
-            cursor_radius = 12 if was_pinching else 8
-
-            cursor_color = (
-                current_color if was_pinching else (0, 200, 0)
-            )
+            if eraser_active and was_pinching:
+                cursor_radius = ERASER_SIZE
+                cursor_color = (0, 0, 255)
+                cursor_thickness = 2
+            else:
+                cursor_radius = 12 if was_pinching else 8
+                cursor_color = (
+                    current_color if was_pinching
+                    else (0, 200, 0)
+                )
+                cursor_thickness = -1
 
             cv2.circle(
                 cam.frame_bgr,
                 (smooth_x, smooth_y),
                 cursor_radius,
                 cursor_color,
-                -1
+                cursor_thickness
             )
 
-            cv2.circle(
-                cam.frame_bgr,
-                (smooth_x, smooth_y),
-                cursor_radius,
-                (0, 0, 0),
-                2
-            )
+        # -------------------------------
+        # MODE TEXT
+        # -------------------------------
 
         text_color = (
-            (0, 0, 255) if "Eraser" in current_mode
+            (0, 0, 255) if "Erasing" in current_mode
             else (0, 180, 0) if "Hover" in current_mode
             else (128, 128, 128) if "No Hand" in current_mode
             else (255, 0, 0)
@@ -512,6 +742,10 @@ try:
             2,
             cv2.LINE_AA
         )
+
+        # -------------------------------
+        # DISPLAY
+        # -------------------------------
 
         frame_rgb = cv2.cvtColor(
             cam.frame_bgr,
@@ -539,3 +773,4 @@ finally:
     cv2.destroyAllWindows()
     task.close()
     pygame.quit()
+

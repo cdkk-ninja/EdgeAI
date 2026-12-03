@@ -1,4 +1,5 @@
 # Move absent_hand to cckkMPHandRecogniser
+# Simplify calculation after calling wireframe()
 
 import pygame
 from sys import path
@@ -19,15 +20,27 @@ class Manager_Hands(cckkSpriteManager.SpriteManager):
     def __init__(self, **sm_config):
         super().__init__("Hands Manager", **sm_config)
 
-        self._left_hand = Sprite_HandWireframe(
+        self._left_hand_wf = Sprite_HandWireframe(
             name="LeftHand",
             wf_style=cckkUtils.merge_dicts(
                 self.size_as_dict(), {"outlinecolour": "blue"}
             ),
         )
-        self._right_hand = Sprite_HandWireframe(
+        self._right_hand_wf = Sprite_HandWireframe(
             name="RightHand",
             wf_style=cckkUtils.merge_dicts(
+                self.size_as_dict(), {"outlinecolour": "red"}
+            ),
+        )
+        self._left_hand_dots = Sprite_HandDots(
+            name="LeftHand",
+            dots_style=cckkUtils.merge_dicts(
+                self.size_as_dict(), {"outlinecolour": "blue"}
+            ),
+        )
+        self._right_hand_dots = Sprite_HandDots(
+            name="RightHand",
+            dots_style=cckkUtils.merge_dicts(
                 self.size_as_dict(), {"outlinecolour": "red"}
             ),
         )
@@ -37,7 +50,29 @@ class Manager_Hands(cckkSpriteManager.SpriteManager):
         self._right_lm = Sprite_HandLandmarksGrid(
             rect=cckkUtils.cckkRect(1300, 200, 400, 600), xcols=2, yrows=12
         )
-        self.add(self._left_lm, self._right_lm, self._left_hand, self._right_hand)
+        self._left_vect = Sprite_HandLandmarksGrid(
+            rect=cckkUtils.cckkRect(640, 200, 200, 675),
+            xcols=1,
+            yrows=9,
+            style={"align_horiz": "L"},
+        )
+        self._right_vect = Sprite_HandLandmarksGrid(
+            rect=cckkUtils.cckkRect(1080, 200, 200, 675),
+            xcols=1,
+            yrows=9,
+            style={"align_horiz": "L"},
+        )
+
+        self.add(
+            self._left_lm,
+            self._right_lm,
+            self._left_vect,
+            self._right_vect,
+            self._left_hand_wf,
+            self._right_hand_wf,
+            self._left_hand_dots,
+            self._right_hand_dots,
+        )
 
     def event(self, e):
         dealt_with = super().event(e)
@@ -46,6 +81,8 @@ class Manager_Hands(cckkSpriteManager.SpriteManager):
             pos = getattr(e, "pos", None)
             wf = getattr(e, "wireframe", [[]])
             all_lm = getattr(e, "all_lm_xy", [])
+            vectors = getattr(e, "vectors", {})
+            angles = getattr(e, "angles", {})
 
             if getattr(e, "pos_01_scale", False):
                 pos = self.scale_xy_to_boundary(pos_xy=pos)
@@ -54,24 +91,40 @@ class Manager_Hands(cckkSpriteManager.SpriteManager):
 
             if e.action == "HandMotion":
                 text_list = [f"{lm_x}, {lm_y}" for lm_x, lm_y in all_lm]
+                vect_text_list = [
+                    f"  {name}\n  {vect.length:.3f}" for name, vect in vectors.items()
+                ]
+                vect_text_list.extend(
+                    [f"  {name}\n  {angle:.3f}" for name, angle in angles.items()]
+                )
+
                 match side:
                     case "Left":
-                        self._left_hand.setup_wireframe(wireframe=wf, make_visible=True)
+                        self._left_hand_wf.setup_wireframe(wireframe=wf)
+                        self._left_hand_dots.setup_pointlist(pointlist=all_lm)
                         self._left_lm.set_text_list(text_list=text_list, by_column=True)
-                    case "Right":
-                        self._right_hand.setup_wireframe(
-                            wireframe=wf, make_visible=True
+                        self._left_vect.set_text_list(
+                            text_list=vect_text_list, by_column=True
                         )
+                    case "Right":
+                        self._right_hand_wf.setup_wireframe(wireframe=wf)
+                        self._right_hand_dots.setup_pointlist(pointlist=all_lm)
                         self._right_lm.set_text_list(
                             text_list=text_list, by_column=True
+                        )
+                        self._right_vect.set_text_list(
+                            text_list=vect_text_list,
+                            by_column=True,
                         )
 
             if e.action == "HandAbsent":
                 match side:
                     case "Left":
-                        self._left_hand.invisible = True
+                        self._left_hand_wf.invisible = True
+                        self._left_hand_dots.invisible = True
                     case "Right":
-                        self._right_hand.invisible = True
+                        self._right_hand_wf.invisible = True
+                        self._right_hand_dots.invisible = True
                     case _:
                         pass
 
@@ -94,20 +147,36 @@ class Sprite_HandWireframe(cckkSprite.Sprite_Shape):
 
 
 # --------------------------------------------------
+class Sprite_HandDots(cckkSprite.Sprite_Shape):
+    def __init__(self, name="HandDots", dots_style={}):
+        default_style = {
+            "shape": "polydots",
+            "outlinecolour": "green",
+            "outlinewidth": 3,
+            "radius": 5,
+        }
+        dots_style = cckkUtils.merge_dicts(default_style, dots_style)
+        super().__init__(name=name, rect=None, style=dots_style)
+        self.invisible = True
+
+
+# --------------------------------------------------
 class Sprite_HandLandmarksGrid(cckkSpriteExtra.Sprite_TextBoxGrid):
     def __init__(
         self,
         rect: cckkUtils.cckkRect,
         xcols: int,
         yrows: int,
+        style: dict = {},
+        margin: int = 0,
     ):
         name_texts: list[list[str]] = [[""] * xcols for _ in range(yrows)]
         super().__init__(
             name="Landmarks",
             name_texts=name_texts,
             rect=rect,
-            style={},
-            margin=0
+            style=style,
+            margin=margin,
         )
 
 
@@ -174,6 +243,8 @@ class MyAITask(cckkGameAI.cckkCameraAITask):
                     "HandMotion",
                     wireframe=wireframe_tuples,
                     all_lm_xy=self.task.result.pos_xy_all(obj_idx=obj),
+                    vectors=self.task.result.vectors(obj_idx=obj),
+                    angles=self.task.result.angles(obj_idx=obj),
                     side=side,
                     pos_01_scale=True,
                 )

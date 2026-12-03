@@ -54,74 +54,66 @@ is_stroke_active = False
 # TOOLBAR SETTINGS
 # -------------------------------
 
-UI_WIDTH = int(cam.width * 0.16)
-toolbar_x = cam.width - UI_WIDTH
+UI_WIDTH = int(cam.width * 0.22)
+toolbar_x = 0
+toolbar_right = UI_WIDTH
 
-# Make toolbar fit different resolutions
+# Scale the layout for smaller camera resolutions
 SCALE = min(1.0, cam.height / 700)
 
-TOOLBAR_CONTENT_HEIGHT = max(
-    cam.height + 300,
-    int(760 * SCALE)
-)
+# Extra content height allows the toolbar to scroll
+TOOLBAR_CONTENT_HEIGHT = int(900 * SCALE)
 
 scroll_offset = 0
 prev_toolbar_scroll_y = None
+SCROLL_SENSITIVITY = 1.2
 
-# Increased scrolling sensitivity
-SCROLL_SENSITIVITY = 0.8
+# A slim scrollbar sits on the FAR LEFT.
+SCROLL_TRACK_X = 7
+SCROLL_TRACK_WIDTH = 5
 
 # -------------------------------
-# BUTTONS
+# TOOLBAR BUTTONS
 # -------------------------------
 
-def make_rect(y, height=50):
+def make_rect(y, height=42):
     return (
-        toolbar_x + 12,
+        toolbar_x + 24,
         int(y * SCALE),
-        UI_WIDTH - 30,
-        max(30, int(height * SCALE))
+        max(45, UI_WIDTH - 36),
+        max(27, int(height * SCALE))
     )
 
 
 color_buttons = [
-    {"name": "Blue", "color": (255, 50, 50),
-     "rect": make_rect(65)},
-
-    {"name": "Red", "color": (50, 50, 255),
-     "rect": make_rect(125)},
-
-    {"name": "Green", "color": (40, 200, 40),
-     "rect": make_rect(185)},
-
-    {"name": "Yellow", "color": (0, 215, 255),
-     "rect": make_rect(245)},
-
-    {"name": "Black", "color": (20, 20, 20),
-     "rect": make_rect(305)},
+    {"name": "Blue", "color": (255, 50, 50), "rect": make_rect(65)},
+    {"name": "Red", "color": (50, 50, 255), "rect": make_rect(115)},
+    {"name": "Green", "color": (40, 200, 40), "rect": make_rect(165)},
+    {"name": "Yellow", "color": (0, 215, 255), "rect": make_rect(215)},
+    {"name": "Black", "color": (20, 20, 20), "rect": make_rect(265)},
 ]
 
 size_buttons = [
-    {"label": "S", "size": 4,
-     "rect": make_rect(405, 45)},
-
-    {"label": "M", "size": 10,
-     "rect": make_rect(460, 45)},
-
-    {"label": "L", "size": 18,
-     "rect": make_rect(515, 45)},
+    {"label": "S", "size": 4, "rect": make_rect(355, 42)},
+    {"label": "M", "size": 10, "rect": make_rect(405, 42)},
+    {"label": "L", "size": 18, "rect": make_rect(455, 42)},
 ]
 
-# ERASER BUTTON
 eraser_button = {
     "label": "ERASER",
-    "rect": make_rect(580, 55)
+    "rect": make_rect(535, 46)
 }
 
-# UNDO BUTTON
+# Independent eraser sizes. These do not change brush thickness.
+eraser_size_buttons = [
+    {"label": "S", "size": 25, "rect": make_rect(610, 42)},
+    {"label": "M", "size": 50, "rect": make_rect(660, 42)},
+    {"label": "L", "size": 80, "rect": make_rect(710, 42)},
+]
+
 undo_button = {
     "label": "UNDO",
-    "rect": make_rect(650, 50)
+    "rect": make_rect(790, 46)
 }
 
 
@@ -247,7 +239,7 @@ try:
                 # TOOLBAR INTERACTION
                 # -------------------------------
 
-                if smooth_x >= toolbar_x:
+                if smooth_x < toolbar_right:
 
                     current_mode = "Toolbar"
 
@@ -287,14 +279,22 @@ try:
 
                                     current_thickness = btn["size"]
 
-                            # Select eraser
+                            # Toggle eraser mode
                             if point_in_rect(
                                 smooth_x,
                                 content_y,
                                 eraser_button["rect"]
                             ):
+                                eraser_active = not eraser_active
 
-                                eraser_active = True
+                            # Select an independent eraser size
+                            for btn in eraser_size_buttons:
+                                if point_in_rect(
+                                    smooth_x,
+                                    content_y,
+                                    btn["rect"]
+                                ):
+                                    ERASER_SIZE = btn["size"]
 
                             # Select undo
                             if point_in_rect(
@@ -439,259 +439,175 @@ try:
             )
 
         # -------------------------------
-        # TOOLBAR BACKGROUND
+        # CLEAN LEFT TOOLBAR
         # -------------------------------
 
+        # Sidebar background
         cv2.rectangle(
             cam.frame_bgr,
-            (toolbar_x, 0),
-            (cam.width, cam.height),
-            (176, 224, 230),
+            (0, 0),
+            (UI_WIDTH, cam.height),
+            (235, 240, 242),
             -1
         )
 
+        # Subtle divider between toolbar and drawing canvas
         cv2.line(
             cam.frame_bgr,
-            (toolbar_x, 0),
-            (toolbar_x, cam.height),
-            (180, 180, 180),
+            (UI_WIDTH - 1, 0),
+            (UI_WIDTH - 1, cam.height),
+            (165, 175, 180),
             2
         )
 
-        # -------------------------------
-        # COLOURS LABEL
-        # -------------------------------
-
-        label_y = toolbar_y(int(40 * SCALE))
-
-        if 0 < label_y < cam.height:
-
-            cv2.putText(
-                cam.frame_bgr,
-                "COLOURS",
-                (toolbar_x + 12, label_y),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.55 * SCALE + 0.15,
-                (30, 30, 30),
-                2,
-                cv2.LINE_AA
-            )
-
-        # -------------------------------
-        # COLOUR BUTTONS
-        # -------------------------------
-
-        for btn in color_buttons:
-
-            x, y, w, h = btn["rect"]
-            y = toolbar_y(y)
-
-            if y + h < 0 or y > cam.height:
-                continue
-
-            cv2.rectangle(
-                cam.frame_bgr,
-                (x, y),
-                (x + w, y + h),
-                btn["color"],
-                -1
-            )
-
-            if current_color == btn["color"] and not eraser_active:
-
-                cv2.rectangle(
+        # Section label helper
+        def draw_section_label(label, base_y):
+            y = int(base_y * SCALE) - scroll_offset
+            if -20 < y < cam.height + 20:
+                cv2.putText(
                     cam.frame_bgr,
-                    (x - 4, y - 4),
-                    (x + w + 4, y + h + 4),
-                    (0, 0, 0),
-                    3
+                    label,
+                    (toolbar_x + 24, y),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    max(0.38, 0.48 * SCALE),
+                    (65, 75, 82),
+                    1,
+                    cv2.LINE_AA
                 )
 
-        # -------------------------------
-        # BRUSH SIZE LABEL
-        # -------------------------------
+        # Button drawing helper
+        def draw_text_button(rect, label, active=False, disabled=False):
+            x, base_y, w, h = rect
+            y = base_y - scroll_offset
+            if y + h < 0 or y > cam.height:
+                return
 
-        label_y = toolbar_y(int(385 * SCALE))
+            if disabled:
+                fill = (215, 220, 222)
+                outline = (185, 190, 192)
+                text_col = (130, 135, 137)
+            elif active:
+                fill = (190, 220, 255)
+                outline = (65, 115, 165)
+                text_col = (25, 45, 65)
+            else:
+                fill = (255, 255, 255)
+                outline = (185, 195, 200)
+                text_col = (45, 55, 60)
 
-        if 0 < label_y < cam.height:
-
-            cv2.putText(
-                cam.frame_bgr,
-                "BRUSH SIZE",
-                (toolbar_x + 10, label_y),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.45 * SCALE + 0.1,
-                (30, 30, 30),
-                2,
-                cv2.LINE_AA
+            cv2.rectangle(
+                cam.frame_bgr, (x, y), (x + w, y + h), fill, -1
+            )
+            cv2.rectangle(
+                cam.frame_bgr, (x, y), (x + w, y + h), outline, 2
             )
 
-        # -------------------------------
-        # BRUSH SIZE BUTTONS
-        # -------------------------------
+            font_scale = max(0.35, 0.48 * SCALE)
+            text_size = cv2.getTextSize(
+                label, cv2.FONT_HERSHEY_SIMPLEX, font_scale, 1
+            )[0]
+            tx = x + max(5, (w - text_size[0]) // 2)
+            ty = y + (h + text_size[1]) // 2 - 2
+            cv2.putText(
+                cam.frame_bgr, label, (tx, ty),
+                cv2.FONT_HERSHEY_SIMPLEX, font_scale,
+                text_col, 1, cv2.LINE_AA
+            )
 
-        for btn in size_buttons:
+        draw_section_label("COLOURS", 43)
 
-            x, y, w, h = btn["rect"]
-            y = toolbar_y(y)
-
+        # Colour swatches with a clear selected outline
+        for btn in color_buttons:
+            x, base_y, w, h = btn["rect"]
+            y = base_y - scroll_offset
             if y + h < 0 or y > cam.height:
                 continue
 
-            bg_col = (
-                (190, 220, 255)
-                if current_thickness == btn["size"]
-                else (255, 255, 255)
-            )
-
             cv2.rectangle(
-                cam.frame_bgr,
-                (x, y),
-                (x + w, y + h),
-                bg_col,
-                -1
+                cam.frame_bgr, (x, y), (x + w, y + h),
+                btn["color"], -1
             )
-
+            selected = (
+                current_color == btn["color"] and not eraser_active
+            )
             cv2.rectangle(
-                cam.frame_bgr,
-                (x, y),
-                (x + w, y + h),
-                (100, 100, 100),
-                2
+                cam.frame_bgr, (x, y), (x + w, y + h),
+                (25, 25, 25) if selected else (185, 195, 200),
+                3 if selected else 1
             )
-
-            cv2.circle(
-                cam.frame_bgr,
-                (x + w // 2, y + h // 2),
-                max(3, int((btn["size"] // 2 + 2) * SCALE)),
-                (40, 40, 40),
-                -1
-            )
-
-        # -------------------------------
-        # ERASER BUTTON
-        # -------------------------------
-
-        ex, ey, ew, eh = eraser_button["rect"]
-        ey = toolbar_y(ey)
-
-        if not (ey + eh < 0 or ey > cam.height):
-
-            eraser_bg = (
-                (160, 190, 255)
-                if eraser_active
-                else (255, 255, 255)
-            )
-
-            cv2.rectangle(
-                cam.frame_bgr,
-                (ex, ey),
-                (ex + ew, ey + eh),
-                eraser_bg,
-                -1
-            )
-
-            cv2.rectangle(
-                cam.frame_bgr,
-                (ex, ey),
-                (ex + ew, ey + eh),
-                (40, 40, 40),
-                3 if eraser_active else 2
-            )
-
             cv2.putText(
-                cam.frame_bgr,
-                "ERASER",
-                (ex + 8, ey + eh // 2 + 7),
+                cam.frame_bgr, btn["name"].upper(),
+                (x + 7, y + h // 2 + 5),
                 cv2.FONT_HERSHEY_SIMPLEX,
-                0.55 * SCALE + 0.1,
-                (0, 0, 0),
-                2,
-                cv2.LINE_AA
+                max(0.34, 0.42 * SCALE),
+                (255, 255, 255) if btn["name"] == "Black" else (25, 25, 25),
+                1, cv2.LINE_AA
             )
+
+        draw_section_label("BRUSH SIZE", 335)
+
+        for btn in size_buttons:
+            draw_text_button(
+                btn["rect"],
+                f'{btn["label"]}   {btn["size"]} px',
+                active=(current_thickness == btn["size"])
+            )
+
+        draw_section_label("ERASER", 515)
+
+        draw_text_button(
+            eraser_button["rect"],
+            "ERASER ON" if eraser_active else "ERASER OFF",
+            active=eraser_active
+        )
+
+        draw_section_label("ERASER SIZE", 590)
+
+        for btn in eraser_size_buttons:
+            draw_text_button(
+                btn["rect"],
+                f'{btn["label"]}   {btn["size"]} px',
+                active=(ERASER_SIZE == btn["size"])
+            )
+
+        draw_text_button(
+            undo_button["rect"],
+            "UNDO",
+            active=False,
+            disabled=(len(canvas_history) == 0)
+        )
 
         # -------------------------------
-        # UNDO BUTTON
+        # FAR-LEFT SCROLLBAR
         # -------------------------------
 
-        ux, uy, uw, uh = undo_button["rect"]
-        uy = toolbar_y(uy)
-
-        if not (uy + uh < 0 or uy > cam.height):
-
-            undo_bg = (
-                (255, 255, 255)
-                if len(canvas_history) > 0
-                else (210, 210, 210)
-            )
-
-            cv2.rectangle(
-                cam.frame_bgr,
-                (ux, uy),
-                (ux + uw, uy + uh),
-                undo_bg,
-                -1
-            )
-
-            cv2.rectangle(
-                cam.frame_bgr,
-                (ux, uy),
-                (ux + uw, uy + uh),
-                (80, 80, 80),
-                2
-            )
-
-            cv2.putText(
-                cam.frame_bgr,
-                "UNDO",
-                (ux + 10, uy + uh // 2 + 8),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.5,
-                (30, 30, 30),
-                2,
-                cv2.LINE_AA
-            )
-
-        # -------------------------------
-        # SCROLL INDICATOR
-        # -------------------------------
-
-        track_x = cam.width - 7
-        track_top = 10
-        track_bottom = cam.height - 10
-        track_height = track_bottom - track_top
+        track_top = 8
+        track_bottom = cam.height - 8
+        track_height = max(1, track_bottom - track_top)
+        track_x = SCROLL_TRACK_X
 
         cv2.rectangle(
             cam.frame_bgr,
             (track_x, track_top),
-            (cam.width - 3, track_bottom),
-            (150, 180, 185),
+            (track_x + SCROLL_TRACK_WIDTH, track_bottom),
+            (195, 205, 208),
             -1
         )
 
-        max_scroll = max(
-            1,
-            TOOLBAR_CONTENT_HEIGHT - cam.height
-        )
-
+        max_scroll = max(1, TOOLBAR_CONTENT_HEIGHT - cam.height)
         thumb_height = max(
             35,
-            int(
-                track_height * cam.height /
-                TOOLBAR_CONTENT_HEIGHT
-            )
+            int(track_height * cam.height / TOOLBAR_CONTENT_HEIGHT)
         )
-
         thumb_y = track_top + int(
-            (track_height - thumb_height) *
-            scroll_offset / max_scroll
+            (track_height - thumb_height) * scroll_offset / max_scroll
         )
 
         cv2.rectangle(
             cam.frame_bgr,
-            (track_x, thumb_y),
-            (cam.width - 3, thumb_y + thumb_height),
-            (70, 100, 110),
+            (track_x - 1, thumb_y),
+            (track_x + SCROLL_TRACK_WIDTH + 1, thumb_y + thumb_height),
+            (85, 115, 125),
             -1
         )
 
@@ -735,7 +651,7 @@ try:
         cv2.putText(
             cam.frame_bgr,
             f"Mode: {current_mode}",
-            (30, cam.height - 30),
+            (UI_WIDTH + 20, cam.height - 30),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.9,
             text_color,

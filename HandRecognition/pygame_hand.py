@@ -44,19 +44,25 @@ class Manager_Hands(cckkSpriteManager.SpriteManager):
                 self.size_as_dict(), {"outlinecolour": "red"}
             ),
         )
+        self._left_descriptions = Sprite_HandLandmarksGrid(
+            rect=cckkUtils.cckkRect(220, 120, 400, 100), xcols=1, yrows=2
+        )
+        self._right_descriptions = Sprite_HandLandmarksGrid(
+            rect=cckkUtils.cckkRect(1300, 120, 400, 100), xcols=1, yrows=2
+        )
         self._left_lm = Sprite_HandLandmarksGrid(
-            rect=cckkUtils.cckkRect(220, 200, 400, 600), xcols=2, yrows=12
+            rect=cckkUtils.cckkRect(220, 240, 400, 600), xcols=2, yrows=12
         )
         self._right_lm = Sprite_HandLandmarksGrid(
-            rect=cckkUtils.cckkRect(1300, 200, 400, 600), xcols=2, yrows=12
+            rect=cckkUtils.cckkRect(1300, 240, 400, 600), xcols=2, yrows=12
         )
-        self._left_vect = Sprite_HandLandmarksGrid(
+        self._left_va = Sprite_HandLandmarksGrid(
             rect=cckkUtils.cckkRect(640, 200, 200, 675),
             xcols=1,
             yrows=9,
             style={"align_horiz": "L"},
         )
-        self._right_vect = Sprite_HandLandmarksGrid(
+        self._right_va = Sprite_HandLandmarksGrid(
             rect=cckkUtils.cckkRect(1080, 200, 200, 675),
             xcols=1,
             yrows=9,
@@ -64,10 +70,12 @@ class Manager_Hands(cckkSpriteManager.SpriteManager):
         )
 
         self.add(
+            self._left_descriptions,
+            self._right_descriptions,
             self._left_lm,
             self._right_lm,
-            self._left_vect,
-            self._right_vect,
+            self._left_va,
+            self._right_va,
             self._left_hand_wf,
             self._right_hand_wf,
             self._left_hand_dots,
@@ -83,6 +91,7 @@ class Manager_Hands(cckkSpriteManager.SpriteManager):
             all_lm = getattr(e, "all_lm_xy", [])
             vectors = getattr(e, "vectors", {})
             angles = getattr(e, "angles", {})
+            descriptions = getattr(e, "descriptions", {})
 
             if getattr(e, "pos_01_scale", False):
                 pos = self.scale_xy_to_boundary(pos_xy=pos)
@@ -91,29 +100,32 @@ class Manager_Hands(cckkSpriteManager.SpriteManager):
 
             if e.action == "HandMotion":
                 text_list = [f"{lm_x}, {lm_y}" for lm_x, lm_y in all_lm]
-                vect_text_list = [
-                    f"  {name}\n  {vect.length:.3f}" for name, vect in vectors.items()
+                va_text_list = [
+                    f"  {name}\n  Dist={vect.length:.1f}" for name, vect in vectors.items()
                 ]
-                vect_text_list.extend(
-                    [f"  {name}\n  {angle:.3f}" for name, angle in angles.items()]
+                va_text_list.extend(
+                    [f"  {name}\n  {angle:.0f} deg" for name, angle in angles.items()]
                 )
+                desc_text_list = [f"  {key}: {value}" for key, value in descriptions.items()]
 
                 match side:
                     case "Left":
+                        self._left_descriptions.set_text_list(text_list=desc_text_list, by_column=True)
                         self._left_hand_wf.setup_wireframe(wireframe=wf)
                         self._left_hand_dots.setup_pointlist(pointlist=all_lm)
                         self._left_lm.set_text_list(text_list=text_list, by_column=True)
-                        self._left_vect.set_text_list(
-                            text_list=vect_text_list, by_column=True
+                        self._left_va.set_text_list(
+                            text_list=va_text_list, by_column=True
                         )
                     case "Right":
+                        self._right_descriptions.set_text_list(text_list=desc_text_list, by_column=True)
                         self._right_hand_wf.setup_wireframe(wireframe=wf)
                         self._right_hand_dots.setup_pointlist(pointlist=all_lm)
                         self._right_lm.set_text_list(
                             text_list=text_list, by_column=True
                         )
-                        self._right_vect.set_text_list(
-                            text_list=vect_text_list,
+                        self._right_va.set_text_list(
+                            text_list=va_text_list,
                             by_column=True,
                         )
 
@@ -183,10 +195,10 @@ class Sprite_HandLandmarksGrid(cckkSpriteExtra.Sprite_TextBoxGrid):
 # --------------------------------------------------
 
 
-class MyAITask(cckkGameAI.cckkCameraAITask):
+class HandAITask(cckkGameAI.cckkCameraAITask):
     def __init__(self):
         super().__init__()
-        self.task = cckkEdgeAI.cckkMPHandRecogniser(num_hands=2)
+        self.task = cckkEdgeAI.cckkMPHandRecogniser(num_hands=2, recognise_gestures=True)
         self._last_event_sent: str = ""
 
     def run_task(self) -> bool:
@@ -244,7 +256,8 @@ class MyAITask(cckkGameAI.cckkCameraAITask):
                     wireframe=wireframe_tuples,
                     all_lm_xy=self.task.result.pos_xy_all(obj_idx=obj),
                     vectors=self.task.result.vectors(obj_idx=obj),
-                    angles=self.task.result.angles(obj_idx=obj),
+                    angles=self.task.result.angles(obj_idx=obj, round_to=45),
+                    descriptions=self.task.result.descriptions(obj_idx=obj),
                     side=side,
                     pos_01_scale=True,
                 )
@@ -261,7 +274,7 @@ class MyAITask(cckkGameAI.cckkCameraAITask):
 
 class MyGame(cckkPyGameApp.PyGameApp):
     def init(self) -> bool:
-        self.add_ai_task(MyAITask())
+        self.add_ai_task(HandAITask())
         super().init()
         self.add_sprite_mgr(Manager_Hands(width=self.width, height=self.height))
         self.event_mgr.event_map({pygame.K_q: "Quit"})

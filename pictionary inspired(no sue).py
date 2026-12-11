@@ -1,4 +1,3 @@
-
 import cv2
 from sys import path
 import pygame
@@ -66,7 +65,7 @@ TOOLBAR_CONTENT_HEIGHT = int(900 * SCALE)
 
 scroll_offset = 0
 prev_toolbar_scroll_y = None
-SCROLL_SENSITIVITY = 1.2
+SCROLL_SENSITIVITY = 1.5
 
 # A slim scrollbar sits on the FAR LEFT.
 SCROLL_TRACK_X = 7
@@ -104,7 +103,7 @@ eraser_button = {
     "rect": make_rect(535, 46)
 }
 
-# Independent eraser sizes. These do not change brush thickness.
+# eraser sizes
 eraser_size_buttons = [
     {"label": "S", "size": 25, "rect": make_rect(610, 42)},
     {"label": "M", "size": 50, "rect": make_rect(660, 42)},

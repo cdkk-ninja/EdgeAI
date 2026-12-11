@@ -1,3 +1,4 @@
+
 import cv2
 from sys import path
 import pygame
@@ -22,7 +23,7 @@ from cckk import cckkCameraX, cckkEdgeAI
 
 task = cckkEdgeAI.cckkMPHandLandmarker(
     task_path="../cckk/MediaPipe/",
-    num_hands=1
+    num_hands=2
 )
 
 cam = cckkCameraX.cckkCameraX()
@@ -35,8 +36,20 @@ drawing_canvas = np.zeros(
 canvas_history = []
 MAX_HISTORY = 15
 
-prev_x, prev_y = None, None
-smooth_x, smooth_y = None, None
+# Independent tracking for each hand - max two
+hand_states = [
+    {
+        "prev_x": None,
+        "prev_y": None,
+        "smooth_x": None,
+        "smooth_y": None,
+        "was_pinching": False,
+        "stroke_active": False,
+        "prev_toolbar_scroll_y": None,
+    }
+    for _ in range(2)
+]
+active_cursors = []
 
 SMOOTH_FACTOR = 0.4
 
@@ -57,17 +70,17 @@ UI_WIDTH = int(cam.width * 0.22)
 toolbar_x = 0
 toolbar_right = UI_WIDTH
 
-# Scale the layout for smaller camera resolutions
+# If ye have a small one itll scale not up tho
 SCALE = min(1.0, cam.height / 700)
 
-# Extra content height allows the toolbar to scroll
+# Overflowin content height allows the toolbar to scroll
 TOOLBAR_CONTENT_HEIGHT = int(900 * SCALE)
 
 scroll_offset = 0
 prev_toolbar_scroll_y = None
-SCROLL_SENSITIVITY = 1.5
+SCROLL_SENSITIVITY = 1.2
 
-# A slim scrollbar sits on the FAR LEFT.
+# Scrollbar on left now.
 SCROLL_TRACK_X = 7
 SCROLL_TRACK_WIDTH = 5
 
@@ -103,7 +116,7 @@ eraser_button = {
     "rect": make_rect(535, 46)
 }
 
-# eraser sizes
+# Independent eraser sizes.
 eraser_size_buttons = [
     {"label": "S", "size": 25, "rect": make_rect(610, 42)},
     {"label": "M", "size": 50, "rect": make_rect(660, 42)},
@@ -160,8 +173,12 @@ try:
                         dtype=np.uint8
                     )
 
-                    prev_x, prev_y = None, None
-                    smooth_x, smooth_y = None, None
+                    for state in hand_states:
+                        state["prev_x"] = None
+                        state["prev_y"] = None
+                        state["smooth_x"] = None
+                        state["smooth_y"] = None
+                        state["stroke_active"] = False
 
         if cam.read_frame() is None:
             continue
@@ -174,239 +191,201 @@ try:
         )
 
         current_mode = "No Hand Detected"
+        active_cursors = []
+        detected_hands = 0
 
         # -------------------------------
-        # HAND TRACKING
+        # TWO-HAND TRACKING
         # -------------------------------
 
-        if task.run(small_frame):
+        hand_result_available = task.run(small_frame)
 
+        if hand_result_available:
             task.result.scale_to = [cam.width, cam.height]
-
             cam.frame_bgr[:] = 255
+            detected_hands = min(task.result.num_objects(), 2)
 
-            if task.result.num_objects() > 0:
+            if detected_hands > 0:
+                current_mode = "Hands detected"
 
-                thumb_x, thumb_y = task.result.pos_xy(0, 4)
-                index_x, index_y = task.result.pos_xy(0, 8)
-                wrist_x, wrist_y = task.result.pos_xy(0, 0)
-                mcp_x, mcp_y = task.result.pos_xy(0, 9)
+            
+            # hand over the toolbar control setting hand over the
+            # drawing area can draw at the same time.
+            for hand_id in range(detected_hands):
+                state = hand_states[hand_id]
 
-                palm_size = math.hypot(
-                    mcp_x - wrist_x,
-                    mcp_y - wrist_y
+                thumb_x, thumb_y = task.result.pos_xy(hand_id, 4)
+                index_x, index_y = task.result.pos_xy(hand_id, 8)
+                wrist_x, wrist_y = task.result.pos_xy(hand_id, 0)
+                mcp_x, mcp_y = task.result.pos_xy(hand_id, 9)
+
+                palm_size = max(
+                    1.0,
+                    math.hypot(mcp_x - wrist_x, mcp_y - wrist_y)
                 )
-
                 pinch_dist = math.hypot(
                     index_x - thumb_x,
                     index_y - thumb_y
                 )
-
-                is_pinching = (
-                    pinch_dist < palm_size * 0.35
-                )
-
+                is_pinching = pinch_dist < palm_size * 0.35
                 just_pinched = (
-                    is_pinching and not was_pinching
+                    is_pinching and not state["was_pinching"]
                 )
 
-                # Cursor position
                 if is_pinching:
                     raw_x = int((thumb_x + index_x) / 2)
                     raw_y = int((thumb_y + index_y) / 2)
                 else:
                     raw_x, raw_y = index_x, index_y
 
-                # Smooth cursor
-                if smooth_x is None or smooth_y is None:
-
-                    smooth_x, smooth_y = raw_x, raw_y
-
+                if (
+                    state["smooth_x"] is None
+                    or state["smooth_y"] is None
+                ):
+                    state["smooth_x"] = raw_x
+                    state["smooth_y"] = raw_y
                 else:
-
-                    smooth_x = int(
-                        smooth_x + SMOOTH_FACTOR *
-                        (raw_x - smooth_x)
+                    state["smooth_x"] = int(
+                        state["smooth_x"] + SMOOTH_FACTOR *
+                        (raw_x - state["smooth_x"])
+                    )
+                    state["smooth_y"] = int(
+                        state["smooth_y"] + SMOOTH_FACTOR *
+                        (raw_y - state["smooth_y"])
                     )
 
-                    smooth_y = int(
-                        smooth_y + SMOOTH_FACTOR *
-                        (raw_y - smooth_y)
-                    )
+                hand_x = state["smooth_x"]
+                hand_y = state["smooth_y"]
 
-                # -------------------------------
-                # TOOLBAR INTERACTION
-                # -------------------------------
+                active_cursors.append({
+                    "x": hand_x,
+                    "y": hand_y,
+                    "pinching": is_pinching,
+                    "hand_id": hand_id,
+                })
 
-                if smooth_x < toolbar_right:
-
+                # HAND IN TOOLBAR: change settings or scroll.
+                if hand_x < toolbar_right:
                     current_mode = "Toolbar"
 
-                    prev_x, prev_y = None, None
-                    is_stroke_active = False
+                    state["prev_x"] = None
+                    state["prev_y"] = None
+                    state["stroke_active"] = False
 
                     if is_pinching:
-
-                        prev_toolbar_scroll_y = None
-
-                        current_mode = "Toolbar (Selecting)"
-
-                        content_y = smooth_y + scroll_offset
+                        state["prev_toolbar_scroll_y"] = None
+                        content_y = hand_y + scroll_offset
 
                         if just_pinched:
-
-                            # Select colour
                             for btn in color_buttons:
-
                                 if point_in_rect(
-                                    smooth_x,
-                                    content_y,
-                                    btn["rect"]
+                                    hand_x, content_y, btn["rect"]
                                 ):
-
                                     current_color = btn["color"]
                                     eraser_active = False
 
-                            # Select brush size
                             for btn in size_buttons:
-
                                 if point_in_rect(
-                                    smooth_x,
-                                    content_y,
-                                    btn["rect"]
+                                    hand_x, content_y, btn["rect"]
                                 ):
-
                                     current_thickness = btn["size"]
 
-                            # Toggle eraser mode
                             if point_in_rect(
-                                smooth_x,
-                                content_y,
-                                eraser_button["rect"]
+                                hand_x, content_y, eraser_button["rect"]
                             ):
                                 eraser_active = not eraser_active
 
-                            # Select an independent eraser size
                             for btn in eraser_size_buttons:
                                 if point_in_rect(
-                                    smooth_x,
-                                    content_y,
-                                    btn["rect"]
+                                    hand_x, content_y, btn["rect"]
                                 ):
                                     ERASER_SIZE = btn["size"]
 
-                            # Select undo
                             if point_in_rect(
-                                smooth_x,
-                                content_y,
-                                undo_button["rect"]
+                                hand_x, content_y, undo_button["rect"]
                             ):
-
-                                if len(canvas_history) > 0:
+                                if canvas_history:
                                     drawing_canvas = canvas_history.pop()
-
                     else:
-
-                        current_mode = "Toolbar (Scrolling)"
-
-                        if prev_toolbar_scroll_y is not None:
-
+                        if state["prev_toolbar_scroll_y"] is not None:
                             movement = (
-                                smooth_y - prev_toolbar_scroll_y
+                                hand_y - state["prev_toolbar_scroll_y"]
                             )
-
                             if abs(movement) >= 2:
-
                                 scroll_offset += int(
                                     movement * SCROLL_SENSITIVITY
                                 )
-
                                 max_scroll = max(
                                     0,
                                     TOOLBAR_CONTENT_HEIGHT - cam.height
                                 )
-
                                 scroll_offset = max(
-                                    0,
-                                    min(scroll_offset, max_scroll)
+                                    0, min(scroll_offset, max_scroll)
                                 )
 
-                        prev_toolbar_scroll_y = smooth_y
+                        state["prev_toolbar_scroll_y"] = hand_y
 
-                # -------------------------------
-                # DRAWING AREA
-                # -------------------------------
-
+                # HAND IN DRAWING AREA: draw or erase independently.
                 else:
-
-                    prev_toolbar_scroll_y = None
+                    state["prev_toolbar_scroll_y"] = None
 
                     if is_pinching:
+                        if not state["stroke_active"]:
+                            save_history()
+                            state["stroke_active"] = True
 
                         if eraser_active:
-
-                            current_mode = "Erasing (Pinch)"
-
-                            if not is_stroke_active:
-                                save_history()
-                                is_stroke_active = True
-
                             cv2.circle(
                                 drawing_canvas,
-                                (smooth_x, smooth_y),
+                                (hand_x, hand_y),
                                 ERASER_SIZE,
                                 (0, 0, 0),
                                 -1
                             )
-
                         else:
 
-                            current_mode = "Drawing (Pinch)"
-
-                            if not is_stroke_active:
-                                save_history()
-                                is_stroke_active = True
-
-                            if prev_x is not None and prev_y is not None:
-
+                            if (
+                                state["prev_x"] is not None
+                                and state["prev_y"] is not None
+                            ):
                                 cv2.line(
                                     drawing_canvas,
-                                    (prev_x, prev_y),
-                                    (smooth_x, smooth_y),
+                                    (state["prev_x"], state["prev_y"]),
+                                    (hand_x, hand_y),
                                     current_color,
                                     current_thickness
                                 )
 
-                        prev_x, prev_y = smooth_x, smooth_y
-
+                        state["prev_x"] = hand_x
+                        state["prev_y"] = hand_y
                     else:
+                        state["prev_x"] = None
+                        state["prev_y"] = None
+                        state["stroke_active"] = False
 
-                        current_mode = "Hovering (Release)"
+                state["was_pinching"] = is_pinching
 
-                        prev_x, prev_y = None, None
-                        is_stroke_active = False
-
-                was_pinching = is_pinching
-
-            else:
-
-                prev_x, prev_y = None, None
-                smooth_x, smooth_y = None, None
-
-                was_pinching = False
-                is_stroke_active = False
-                prev_toolbar_scroll_y = None
+            # Reset state for a hand that disappeared .
+            for hand_id in range(detected_hands, 2):
+                state = hand_states[hand_id]
+                state["prev_x"] = None
+                state["prev_y"] = None
+                state["smooth_x"] = None
+                state["smooth_y"] = None
+                state["was_pinching"] = False
+                state["stroke_active"] = False
+                state["prev_toolbar_scroll_y"] = None
 
         else:
-
             cam.frame_bgr[:] = 255
-
-            prev_x, prev_y = None, None
-            smooth_x, smooth_y = None, None
-
-            was_pinching = False
-            is_stroke_active = False
-            prev_toolbar_scroll_y = None
+            for state in hand_states:
+                state["prev_x"] = None
+                state["prev_y"] = None
+                state["smooth_x"] = None
+                state["smooth_y"] = None
+                state["was_pinching"] = False
+                state["stroke_active"] = False
+                state["prev_toolbar_scroll_y"] = None
 
         # -------------------------------
         # DISPLAY DRAWING CANVAS
@@ -425,17 +404,18 @@ try:
         # RESTORE HAND SKELETON
         # -------------------------------
 
-        for h in range(task.result.num_objects()):
+        if hand_result_available:
+            for h in range(min(task.result.num_objects(), 2)):
 
-            wf = task.result.wireframe(h)
+                wf = task.result.wireframe(h)
 
-            cv2.polylines(
-                cam.frame_bgr,
-                wf,
-                isClosed=False,
-                color=(0, 0, 0),
-                thickness=3
-            )
+                cv2.polylines(
+                    cam.frame_bgr,
+                    wf,
+                    isClosed=False,
+                    color=(0, 0, 0),
+                    thickness=3
+                )
 
         # -------------------------------
         # CLEAN LEFT TOOLBAR
@@ -450,7 +430,7 @@ try:
             -1
         )
 
-        # Subtle divider between toolbar and drawing canvas
+        # Very ingenious divider between toolbar and drawing 👀
         cv2.line(
             cam.frame_bgr,
             (UI_WIDTH - 1, 0),
@@ -459,7 +439,7 @@ try:
             2
         )
 
-        # Section label helper
+        # Section label
         def draw_section_label(label, base_y):
             y = int(base_y * SCALE) - scroll_offset
             if -20 < y < cam.height + 20:
@@ -474,7 +454,7 @@ try:
                     cv2.LINE_AA
                 )
 
-        # Button drawing helper
+        # Button drawing
         def draw_text_button(rect, label, active=False, disabled=False):
             x, base_y, w, h = rect
             y = base_y - scroll_offset
@@ -515,7 +495,7 @@ try:
 
         draw_section_label("COLOURS", 43)
 
-        # Colour swatches with a clear selected outline
+        # Colour swatches with a clear outline
         for btn in color_buttons:
             x, base_y, w, h = btn["rect"]
             y = base_y - scroll_offset
@@ -577,7 +557,7 @@ try:
         )
 
         # -------------------------------
-        # FAR-LEFT SCROLLBAR
+        # SCROLLBAR
         # -------------------------------
 
         track_top = 8
@@ -614,23 +594,25 @@ try:
         # CURSOR
         # -------------------------------
 
-        if smooth_x is not None and smooth_y is not None:
+        for cursor in active_cursors:
+            cursor_x = cursor["x"]
+            cursor_y = cursor["y"]
+            cursor_pinching = cursor["pinching"]
 
-            if eraser_active and was_pinching:
+            if eraser_active and cursor_pinching and cursor_x >= toolbar_right:
                 cursor_radius = ERASER_SIZE
                 cursor_color = (0, 0, 255)
                 cursor_thickness = 2
             else:
-                cursor_radius = 12 if was_pinching else 8
+                cursor_radius = 12 if cursor_pinching else 8
                 cursor_color = (
-                    current_color if was_pinching
-                    else (0, 200, 0)
+                    current_color if cursor_pinching else (0, 200, 0)
                 )
                 cursor_thickness = -1
 
             cv2.circle(
                 cam.frame_bgr,
-                (smooth_x, smooth_y),
+                (cursor_x, cursor_y),
                 cursor_radius,
                 cursor_color,
                 cursor_thickness
@@ -647,16 +629,7 @@ try:
             else (255, 0, 0)
         )
 
-        cv2.putText(
-            cam.frame_bgr,
-            f"Mode: {current_mode}",
-            (UI_WIDTH + 20, cam.height - 30),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.9,
-            text_color,
-            2,
-            cv2.LINE_AA
-        )
+       
 
         # -------------------------------
         # DISPLAY
